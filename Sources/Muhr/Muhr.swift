@@ -92,7 +92,7 @@ extension Muhr {
         ///
         /// // Keyin ishlating:
         /// .sheet(isPresented: $show) {
-        ///     Muhr.eimzo.makeView(deepLink: link) { result in
+        ///     Muhr.eimzo.sign(string: "Imzolanadigan matn") { result in
         ///         show = false
         ///     }
         /// }

@@ -7,6 +7,7 @@ import Foundation
 
 // MARK: - EImzoRequest
 
+@available(*, deprecated, message: "E-IMZO bu formatni qabul qilmaydi. Muhr.eimzo.makeSignLink(siteId:documentId:challenge:) ni ishlating.")
 public struct EImzoRequest: Equatable, Sendable {
     public let siteId: String
     public let documentId: String
@@ -31,6 +32,7 @@ public struct EImzoRequest: Equatable, Sendable {
 
 // MARK: - DeepLink Builder
 
+@available(*, deprecated, message: "E-IMZO bu formatni qabul qilmaydi. Muhr.eimzo.makeSignLink(siteId:documentId:challenge:) ni ishlating.")
 public func generateEImzoDeepLink(from request: EImzoRequest) -> URL? {
     var components = URLComponents()
     components.scheme = "eimzo"
@@ -54,9 +56,30 @@ public func generateEImzoDeepLink(from request: EImzoRequest) -> URL? {
 // MARK: - Response Models
 
 public struct EImzoAuthResponse: Decodable, Sendable {
-    public let state: String
+    /// Sayt identifikatori (4 hex belgi)
+    public let siteId: String
+    /// Hujjat identifikatori (8–16 hex belgi)
     public let documentId: String
+    /// Imzolanadigan challenge — QR kodga OzDSt 1106 hash'i kiradi
     public let challenge: String
+
+    @available(*, deprecated, renamed: "siteId")
+    public var state: String { siteId }
+
+    private enum CodingKeys: String, CodingKey {
+        case siteId, state, documentId, challenge
+        case challange  // E-IMZO API shunday yozadi
+    }
+
+    /// Backend `siteId`/`challenge` yoki E-IMZO API'dagi `state`/`challange` kalitlarini qaytarishi mumkin
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        siteId = try container.decodeIfPresent(String.self, forKey: .siteId)
+            ?? container.decode(String.self, forKey: .state)
+        documentId = try container.decode(String.self, forKey: .documentId)
+        challenge = try container.decodeIfPresent(String.self, forKey: .challenge)
+            ?? container.decode(String.self, forKey: .challange)
+    }
 }
 
 public struct EImzoStatusResponse: Decodable, Sendable {

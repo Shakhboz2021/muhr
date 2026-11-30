@@ -82,16 +82,12 @@
                     contentBase64: contentBase64,
                     fileName: fileName
                 )
-                let request = EImzoRequest(
-                    siteId: response.state,
+                let link = try EImzoProvider.signLink(
+                    siteId: response.siteId,
                     documentId: response.documentId,
-                    hash: response.challenge
+                    challenge: response.challenge
                 )
-                guard let url = generateEImzoDeepLink(from: request) else {
-                    phase = .failed(MuhrError.invalidServerResponse)
-                    return
-                }
-                phase = .signing(deepLink: url.absoluteString, documentId: response.documentId)
+                phase = .signing(deepLink: link, documentId: response.documentId)
             } catch {
                 phase = .failed(error)
             }

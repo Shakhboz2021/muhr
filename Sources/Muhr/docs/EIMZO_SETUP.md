@@ -70,7 +70,7 @@ Test serveri uchun:
 ```swift
 Muhr.configure(
     eimzoBaseURL: URL(string: "https://your-backend.uz/api")!,
-    isTestMode: true   // m.test.e-imzo.uz ga ulanadi
+    isTestMode: true   // test.e-imzo.uz ga ulanadi
 )
 ```
 
@@ -139,20 +139,43 @@ struct Contract: Encodable {
 }
 ```
 
-### E. Tashqi deeplink (boshqa ilovadan yoki serverdan)
+### E. Imzo so'rovini o'zingiz yasash (manual flow)
+
+Imzo so'rovi ilova ichida yasaladi: `siteId`, `documentId` va `challenge` sizning
+backend'ingizdan keladi. Muhr `challenge` ning OzDSt 1106 hash'ini oladi, EimzoSDK
+CRC32 ni qo'shib `eimzo://sign?qc=...` havolasini yasaydi.
 
 ```swift
-.sheet(isPresented: $showEimzo) {
-    Muhr.eimzo.sign(deepLink: incomingLink) { result in
-        showEimzo = false
+struct SignRequest: Identifiable {
+    let id = UUID()
+    let link: String
+}
+
+@State private var request: SignRequest?
+
+// Backend javobidan keyin:
+do {
+    let link = try Muhr.eimzo.makeSignLink(
+        siteId: session.siteId,          // 4 hex belgi
+        documentId: session.documentId,  // 8, 10, 12, 14 yoki 16 hex belgi
+        challenge: session.challenge
+    )
+    request = SignRequest(link: link)
+} catch {
+    // MuhrError.signingFailed — qiymat formati noto'g'ri
+}
+
+// sheet(item:) ishlating: sheet(isPresented:) havola yangilanishidan oldin ochilishi mumkin
+.sheet(item: $request) { shown in
+    Muhr.eimzo.sign(deepLink: shown.link) { result in
+        request = nil
     }
 }
-.onOpenURL { url in
-    guard url.scheme == "eimzo" else { return }
-    incomingLink = url.absoluteString
-    showEimzo = true
-}
 ```
+
+> **Muhim:** `eimzo://` sxemasi E-IMZO ilovasiniki. Uni `Info.plist` dagi
+> `CFBundleURLTypes` ga qo'shmang va `onOpenURL` bilan ushlamang — aks holda
+> istalgan sayt yoki ilova SDK'ni imzo so'rovi bilan ochishi mumkin bo'ladi.
 
 ---
 
@@ -166,9 +189,13 @@ App                    Muhr                  E-IMZO Server
  │                       │  POST /auth            │
  │                       │  {content, fileName}   │
  │                       │───────────────────────>│
- │                       │  {state, documentId,   │
+ │                       │  {siteId, documentId,  │
  │                       │   challenge}           │
  │                       │<───────────────────────│
+ │                       │                        │
+ │                       │  qc = siteId + documentId
+ │                       │     + OzDSt1106(challenge) + CRC32
+ │                       │  eimzo://sign?qc=...   │
  │                       │                        │
  │          EImzoSDK UI ko'rsatiladi (QR / NFC)   │
  │          Foydalanuvchi E-IMZO ilovasi bilan     │

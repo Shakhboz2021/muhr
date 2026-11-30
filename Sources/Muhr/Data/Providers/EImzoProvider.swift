@@ -44,7 +44,7 @@
         // MARK: - Init
 
         public init(baseURL: URL? = nil, isTestMode: Bool = false) {
-            self.config = EImzoConfig(isTestMode: isTestMode)
+            self.config = EImzoConfig(environment: isTestMode ? .dev : .prod)
             if let baseURL {
                 self.networkService = EImzoNetworkService(baseURL: baseURL)
             }
@@ -105,6 +105,37 @@
                 )
             }
             try await service.upload(pkcs7: pkcs7, documentId: documentId, serialNumber: serialNumber)
+        }
+
+        // MARK: - Sign Link
+
+        /// Backend qiymatlaridan E-IMZO imzo so'rovi havolasini (`eimzo://sign?qc=...`) yasaydi
+        ///
+        /// `challenge` OzDSt 1106 bilan hash qilinadi, CRC32 ni EimzoSDK qo'shadi.
+        /// Havola ilova ichida yasaladi — `eimzo` sxemasini `Info.plist` ga qo'shmang.
+        ///
+        /// ## Foydalanish:
+        /// ```swift
+        /// let link = try Muhr.eimzo.makeSignLink(
+        ///     siteId: session.siteId,          // 4 hex belgi
+        ///     documentId: session.documentId,  // 8, 10, 12, 14 yoki 16 hex belgi
+        ///     challenge: session.challenge
+        /// )
+        /// Muhr.eimzo.sign(deepLink: link) { result in ... }
+        /// ```
+        ///
+        /// - Throws: `MuhrError.signingFailed` — `siteId` yoki `documentId` formati noto'g'ri bo'lsa
+        public func makeSignLink(siteId: String, documentId: String, challenge: String) throws -> String {
+            try Self.signLink(siteId: siteId, documentId: documentId, challenge: challenge)
+        }
+
+        static func signLink(siteId: String, documentId: String, challenge: String) throws -> String {
+            let hash = Hex.lowercase(OzDSt1106.hash(Array(challenge.utf8)))
+            do {
+                return try EImzoSignLink.create(siteId: siteId, documentId: documentId, hash: hash)
+            } catch {
+                throw MuhrError.signingFailed(reason: "E-IMZO so'rovi noto'g'ri: \(error)")
+            }
         }
 
         // MARK: - View Factory (To'liq flow)
@@ -243,10 +274,11 @@
 
         // MARK: - View Factory (Tashqi deeplink)
 
-        /// Tashqi deeplink bilan E-IMZO view'ini qaytaradi (manual flow uchun)
+        /// Tayyor imzo so'rovi bilan E-IMZO view'ini qaytaradi (manual flow uchun)
         ///
         /// - Parameters:
-        ///   - deepLink: `eimzo://sign?qc=...` URL (boshqa ilovadan kelganda)
+        ///   - deepLink: `makeSignLink(siteId:documentId:challenge:)` yasagan `eimzo://sign?qc=...` havola.
+        ///     `nil` bo'lsa SDK bosh sahifasi (kalitlar, QR skaner) ochiladi.
         ///   - onSignComplete: Imzolash tugaganda chaqiriladi — sheet yopilishi kerak
         public func sign(
             deepLink: String? = nil,
