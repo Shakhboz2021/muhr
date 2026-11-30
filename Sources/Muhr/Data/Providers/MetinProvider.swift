@@ -465,6 +465,7 @@
             dboUserId: String? = nil,
             passport: String = "",
             position: String = "",
+            certificateType: String,
             headers: [String: String] = [:]
         ) async throws -> MetinAddCertificateResult {
             guard isInitialized else { throw MuhrError.providerNotInitialized }
@@ -487,6 +488,7 @@
                     dboUserId: dboUserId,
                     pasport: passport,  // SDK'dagi label: `pasport`
                     position: position,
+                    certificateType: certificateType,
                     headers: headers,
                     completion: completion
                 )
@@ -670,6 +672,8 @@
             pinCode: String,
             pinfl: String?,
             inn: String?,
+            dboUserId: String? = nil,
+            passport: String = "",
             headers: [String: String] = [:]
         ) async throws -> String {
             guard isInitialized else { throw MuhrError.providerNotInitialized }
@@ -680,6 +684,8 @@
                     cms: cms,
                     userPINFL: pinfl,
                     companyINN: inn,
+                    dboUserId: dboUserId,
+                    passport: passport,
                     headers: headers,
                     result: completion
                 )
