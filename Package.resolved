@@ -1,0 +1,14 @@
+{
+  "pins" : [
+    {
+      "identity" : "eimzo-ios-sdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/peachdev-uz/eimzo-ios-sdk",
+      "state" : {
+        "revision" : "918f01cecf57266d8e0d092dd83a9a76b4711ccb",
+        "version" : "2.7.0"
+      }
+    }
+  ],
+  "version" : 2
+}

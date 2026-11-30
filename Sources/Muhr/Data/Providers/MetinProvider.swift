@@ -85,7 +85,29 @@
                 )
             }
 
-            sdk.initialize(baseUrl: baseUrl)
+            // PIN urinishlar limiti (ixtiyoriy) — konfiguratsiyada bo'lsa uzatiladi
+            let maxTryLimitPin = configuration
+                .additionalParameters["max_try_limit_pin"]
+                .flatMap { Int($0) }
+
+            // Bearer token (ixtiyoriy) — mobile_log so'rovlari uchun
+            let bearerToken = configuration.additionalParameters["bearer_token"]
+
+            // PIN siyosati (ixtiyoriy) — uzunlik va murakkablik talabi
+            let pinLength = configuration
+                .additionalParameters["pin_length"]
+                .flatMap { Int($0) }
+            let pinComplexity =
+                configuration.additionalParameters["pin_complexity"]
+                .map { $0 == "true" || $0 == "1" } ?? false
+
+            sdk.initialize(
+                baseUrl: baseUrl,
+                maxTryLimitPin: maxTryLimitPin,
+                bearerToken: bearerToken,
+                pinLength: pinLength,
+                pinComplexity: pinComplexity
+            )
 
             await MainActor.run {
                 self.isInitialized = true
@@ -128,11 +150,13 @@
             guard isInitialized else { throw MuhrError.providerNotInitialized }
 
             if let pinfl = certificate.pinfl {
-                sdk.deleteCertificate(pinfl: pinfl, inn: nil)
+                try await deleteCertificate(pinfl: pinfl, inn: nil)
             } else if let stir = certificate.stir {
-                sdk.deleteCertificate(pinfl: nil, inn: stir)
+                try await deleteCertificate(pinfl: nil, inn: stir)
             } else {
-                sdk.deleteCertificate(serialNumber: certificate.serialNumber)
+                try await deleteCertificate(
+                    serialNumber: certificate.serialNumber
+                )
             }
         }
 
@@ -205,7 +229,36 @@
 
         // MARK: - CMS Signing
 
-        /// Mavjud CMS ga Metin imzosini qo'shish
+        /// Mavjud CMS ga Metin imzosini qo'shish (serialNumber bilan)
+        ///
+        /// - Parameters:
+        ///   - cms: Mavjud CMS string (bo'sh string = yangi CMS)
+        ///   - pinCode: PIN kod
+        ///   - serialNumber: Sertifikat serial raqami
+        public func signCMS(
+            cms: String,
+            pinCode: String,
+            serialNumber: String
+        ) async throws -> String {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await withCheckedThrowingContinuation { continuation in
+                sdk.signCMS(
+                    pinCode: pinCode,
+                    cms: cms,
+                    serialNumber: serialNumber
+                ) { result in
+                    switch result {
+                    case .success(let signedCMS):
+                        continuation.resume(returning: signedCMS)
+                    case .failure(let error):
+                        continuation.resume(throwing: error.toMuhrError())
+                    }
+                }
+            }
+        }
+
+        /// Mavjud CMS ga Metin imzosini qo'shish (CertificateInfo bilan)
         ///
         /// - Parameters:
         ///   - cms: Mavjud CMS string (bo'sh string = yangi CMS)
@@ -295,9 +348,106 @@
             self.delegate = delegate
         }
 
+        // MARK: - Info
+
+        public func getVersion() -> String {
+            sdk.getVersion()
+        }
+
+        /// PIN kodni SDK siyosati bo'yicha tekshirish (`pinLength`, `pinComplexity`)
+        ///
+        /// - Returns: Buzilish turi yoki `nil` (PIN yaroqli)
+        public func validatePin(_ pinCode: String) -> MetinPinViolation? {
+            sdk.validatePin(pinCode)
+        }
+
+        /// `mobile_log` uchun Bearer token'ni yangilash (masalan, token refresh dan keyin)
+        public func updateBearerToken(_ bearerToken: String?) {
+            sdk.updateBearerToken(bearerToken)
+        }
+
+        // MARK: - User (O'zMSt)
+
+        /// Foydalanuvchini KMS dan olish
+        ///
+        /// - Parameters:
+        ///   - pinfl: Foydalanuvchi PINFL (14 raqam)
+        ///   - inn: Kompaniya INN (9 yoki 14 raqam)
+        ///   - dboUserId: DBO foydalanuvchi ID (musbat butun son)
+        ///   - passport: Pasport (`AA1234567` yoki `PASUZ-AA1234567`)
+        public func getUser(
+            pinfl: String?,
+            inn: String?,
+            dboUserId: String?,
+            passport: String = "",
+            headers: [String: String] = [:]
+        ) async throws -> MetinUser {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.getUser(
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    dboUserId: dboUserId,
+                    passport: passport,
+                    headers: headers,
+                    completion: completion
+                )
+            }
+        }
+
+        /// Foydalanuvchini KMS da ro'yxatdan o'tkazish
+        ///
+        /// Maydon qoidalari SDK tomonidan so'rovdan oldin tekshiriladi
+        /// (`phoneNumber` — `998XXXXXXXXX`, matn maydonlari — 64 belgigacha,
+        /// `streetAddress` / `emailAddress` — 128 belgigacha).
+        public func addUser(
+            emailAddress: String,
+            commonName: String,
+            organizationUnitName: String,
+            organizationName: String,
+            streetAddress: String,
+            localityName: String,
+            stateOrProvinceName: String,
+            countryName: Country,
+            pinfl: String?,
+            inn: String?,
+            phoneNumber: String,
+            dboUserId: String? = nil,
+            position: String = "",
+            passport: String = "",
+            headers: [String: String] = [:]
+        ) async throws -> MetinAddUserResult {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.addUser(
+                    emailAddress: emailAddress,
+                    commonName: commonName,
+                    organizationUnitName: organizationUnitName,
+                    organizationName: organizationName,
+                    streetAddress: streetAddress,
+                    localityName: localityName,
+                    stateOrProvinceName: stateOrProvinceName,
+                    countryName: countryName,
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    phoneNumber: phoneNumber,
+                    dboUserId: dboUserId,
+                    position: position,
+                    passport: passport,
+                    headers: headers,
+                    completion: completion
+                )
+            }
+        }
+
         // MARK: - Registration Flow
 
         /// Sertifikat qo'shish
+        ///
+        /// O'zMSt (v3.6.x) da `pinfl`, `inn`, `dboUserId`, `passport`, `position`
+        /// majburiy — SDK ularni so'rovdan oldin tekshiradi.
         public func addCertificate(
             userId: String,
             emailAddress: String,
@@ -311,11 +461,16 @@
             pinfl: String? = nil,
             inn: String? = nil,
             pinCode: String,
-            surName: String = ""
+            surName: String = "",
+            dboUserId: String? = nil,
+            passport: String = "",
+            position: String = "",
+            certificateType: String,
+            headers: [String: String] = [:]
         ) async throws -> MetinAddCertificateResult {
             guard isInitialized else { throw MuhrError.providerNotInitialized }
 
-            return try await withCheckedThrowingContinuation { continuation in
+            return try await perform { completion in
                 sdk.addCertificate(
                     userId: userId,
                     emailAddress: emailAddress,
@@ -326,67 +481,261 @@
                     localityName: localityName,
                     stateOrProvinceName: stateOrProvinceName,
                     countryName: countryName,
-                    pinfl: pinfl,
-                    inn: inn,
+                    userPINFL: pinfl,
+                    companyINN: inn,
                     pinCode: pinCode,
-                    surName: surName
-                ) { result in
-                    switch result {
-                    case .success(let r): continuation.resume(returning: r)
-                    case .failure(let error):
-                        continuation.resume(throwing: error.toMuhrError())
-                    }
-                }
+                    surName: surName,
+                    dboUserId: dboUserId,
+                    pasport: passport,  // SDK'dagi label: `pasport`
+                    position: position,
+                    certificateType: certificateType,
+                    headers: headers,
+                    completion: completion
+                )
             }
         }
 
-        /// Sertifikat ma'lumotlarini serverdan olish
-        public func getCertificate(serialNumber: String) async throws
-            -> MetinCertificate
-        {
+        // MARK: - Get Certificate
+
+        /// Sertifikatni serialNumber bilan olish
+        public func getCertificate(
+            serialNumber: String,
+            headers: [String: String] = [:]
+        ) async throws -> MetinCertificate {
             guard isInitialized else { throw MuhrError.providerNotInitialized }
 
-            return try await withCheckedThrowingContinuation { continuation in
-                sdk.getCertificate(serialNumber: serialNumber) { result in
-                    switch result {
-                    case .success(let cert):
-                        continuation.resume(returning: cert)
-                    case .failure(let error):
-                        continuation.resume(throwing: error.toMuhrError())
-                    }
-                }
+            return try await perform { completion in
+                sdk.getCertificate(
+                    serialNumber: serialNumber,
+                    headers: headers,
+                    completion: completion
+                )
             }
         }
+
+        /// Sertifikatni 4 maydon (pinfl + inn + dboUserId + passport) bilan olish
+        public func getCertificate(
+            pinfl: String?,
+            inn: String?,
+            dboUserId: String? = nil,
+            passport: String = "",
+            headers: [String: String] = [:]
+        ) async throws -> MetinCertificate {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.getCertificate(
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    dboUserId: dboUserId,
+                    passport: passport,
+                    headers: headers,
+                    completion: completion
+                )
+            }
+        }
+
+        // MARK: - Delete Certificate
+
+        /// Sertifikatni serialNumber bilan o'chirish (serverda revoke + lokal)
+        public func deleteCertificate(
+            serialNumber: String,
+            headers: [String: String] = [:]
+        ) async throws {
+            let _: any MetinResult = try await perform { completion in
+                sdk.deleteCertificate(
+                    serialNumber: serialNumber,
+                    headers: headers,
+                    completion: completion
+                )
+            }
+        }
+
+        /// Sertifikatni pinfl/inn bilan o'chirish (serverda revoke + lokal)
+        public func deleteCertificate(
+            pinfl: String?,
+            inn: String?,
+            headers: [String: String] = [:]
+        ) async throws {
+            let _: any MetinResult = try await perform { completion in
+                sdk.deleteCertificate(
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    headers: headers,
+                    completion: completion
+                )
+            }
+        }
+
+        /// Sertifikatni dboUserId bilan o'chirish (serverda revoke + lokal)
+        public func deleteCertificate(
+            dboUserId: String,
+            headers: [String: String] = [:]
+        ) async throws {
+            let _: any MetinResult = try await perform { completion in
+                sdk.deleteCertificate(
+                    dboUserId: dboUserId,
+                    headers: headers,
+                    completion: completion
+                )
+            }
+        }
+
+        /// Barcha sertifikatlarni tozalash (serverda revoke + lokal)
+        public func clearCertificates(headers: [String: String] = [:])
+            async throws
+        {
+            let _: any MetinResult = try await perform { completion in
+                sdk.clearCertificates(headers: headers, completion: completion)
+            }
+        }
+
+        // MARK: - Sign (batch / 4 maydon)
+
+        /// Bir nechta xabarni serialNumber bilan imzolash
+        public func sign(
+            pinCode: String,
+            messages: [String],
+            serialNumber: String,
+            headers: [String: String] = [:]
+        ) async throws -> [String] {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.sign(
+                    pinCode: pinCode,
+                    messages: messages,
+                    serialNumber: serialNumber,
+                    headers: headers,
+                    result: completion
+                )
+            }
+        }
+
+        /// Bitta xabarni 4 maydon (pinfl + inn + dboUserId + passport) bilan imzolash
+        public func sign(
+            pinCode: String,
+            message: String,
+            pinfl: String?,
+            inn: String?,
+            dboUserId: String? = nil,
+            passport: String = "",
+            headers: [String: String] = [:]
+        ) async throws -> String {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.sign(
+                    pinCode: pinCode,
+                    message: message,
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    dboUserId: dboUserId,
+                    passport: passport,
+                    headers: headers,
+                    result: completion
+                )
+            }
+        }
+
+        /// Bir nechta xabarni 4 maydon (pinfl + inn + dboUserId + passport) bilan imzolash
+        public func sign(
+            pinCode: String,
+            messages: [String],
+            pinfl: String?,
+            inn: String?,
+            dboUserId: String? = nil,
+            passport: String = "",
+            headers: [String: String] = [:]
+        ) async throws -> [String] {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.sign(
+                    pinCode: pinCode,
+                    messages: messages,
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    dboUserId: dboUserId,
+                    passport: passport,
+                    headers: headers,
+                    result: completion
+                )
+            }
+        }
+
+        // MARK: - Sign CMS (pinfl/inn)
+
+        /// CMS ni pinfl/inn bilan imzolash
+        public func signCMS(
+            cms: String,
+            pinCode: String,
+            pinfl: String?,
+            inn: String?,
+            dboUserId: String? = nil,
+            passport: String = "",
+            headers: [String: String] = [:]
+        ) async throws -> String {
+            guard isInitialized else { throw MuhrError.providerNotInitialized }
+
+            return try await perform { completion in
+                sdk.signCMS(
+                    pinCode: pinCode,
+                    cms: cms,
+                    userPINFL: pinfl,
+                    companyINN: inn,
+                    dboUserId: dboUserId,
+                    passport: passport,
+                    headers: headers,
+                    result: completion
+                )
+            }
+        }
+
+        // MARK: - Change PIN
 
         /// PIN o'zgartirish
         public func changePin(
             currentPin: String,
             newPin: String,
-            serialNumber: String
+            serialNumber: String,
+            headers: [String: String] = [:]
         ) async throws {
             guard isInitialized else { throw MuhrError.providerNotInitialized }
 
-            try await withCheckedThrowingContinuation {
-                (continuation: CheckedContinuation<Void, Error>) in
+            let _: Bool = try await perform { completion in
                 sdk.changePin(
                     currentPin: currentPin,
                     newPin: newPin,
-                    serialNumber: serialNumber
-                ) { result in
-                    switch result {
-                    case .success: continuation.resume()
-                    case .failure(let error):
-                        continuation.resume(throwing: error.toMuhrError())
-                    }
-                }
+                    serialNumber: serialNumber,
+                    headers: headers,
+                    completion: completion
+                )
             }
         }
 
         // MARK: - Private Helpers
 
+        /// MetinSDK callback API'sini async/await ga o'giradi va
+        /// `MetinException` ni `MuhrError` ga map qiladi.
+        private func perform<T>(
+            _ body: (@escaping (Result<T, MetinException>) -> Void) -> Void
+        ) async throws -> T {
+            try await withCheckedThrowingContinuation { continuation in
+                body { result in
+                    continuation.resume(
+                        with: result.mapError { $0.toMuhrError() }
+                    )
+                }
+            }
+        }
+
         private func requestPin() async throws -> String {
+            guard let delegate else {
+                throw MuhrError.pinRequired
+            }
             return try await withCheckedThrowingContinuation { continuation in
-                delegate?.providerRequiresPin(self) { pin in
+                delegate.providerRequiresPin(self) { pin in
                     if let pin {
                         continuation.resume(returning: pin)
                     } else {
@@ -410,124 +759,68 @@
 
     // MARK: - MetinSDK Error → MuhrError
 
-    extension MetinSignError {
+    // MetinSDK 3.6.4 da barcha xatolar bitta `MetinException` enum'iga
+    // birlashtirilgan (MetinSignError, MetinSignCmsError, ... — hammasi
+    // shunga typealias). Shu sabab yagona mapping yetarli.
+    //
+    // MetinException case'lari `MuhrMetinError` ga **1:1** o'giriladi va
+    // `MuhrError.metin(_)` orqali uzatiladi. Bu yerda hech qanday ma'lumot
+    // yo'qolmaydi — App string tekshirmasdan, aynan o'sha case'lar bo'yicha
+    // pattern-match qila oladi.
+    extension MetinException {
         fileprivate func toMuhrError() -> MuhrError {
-            switch self {
-            case .pinCodeMismatch:
-                return .invalidPin
-            case .certificateExpired(_, _, let notAfter):
-                let expiry =
-                    ISO8601DateFormatter().date(from: notAfter) ?? Date()
-                return .certificateExpired(expiryDate: expiry)
-            case .certificateRevoked:
-                return .certificateRevoked(reason: .unspecified)
-            case .invalidCertificate:
-                return .invalidCertificateFormat
-            case .signingFailed(let reason):
-                return .signingFailed(reason: reason)
-            case .innOrPinflMismatch(let reason):
-                return .providerConfigurationError(
-                    reason: "INN/PINFL mos kelmadi: \(reason)"
-                )
-            }
+            .metin(
+                toMuhrMetinError(),
+                requiresNewCertificate: requiresNewCertificate
+            )
         }
-    }
 
-    extension MetinSignCmsError {
-        fileprivate func toMuhrError() -> MuhrError {
+        private func toMuhrMetinError() -> MuhrMetinError {
             switch self {
-            case .pinCodeMismatch:
-                return .invalidPin
-            case .certificateExpired(_, _, let notAfter):
-                let expiry =
-                    ISO8601DateFormatter().date(from: notAfter) ?? Date()
-                return .certificateExpired(expiryDate: expiry)
-            case .certificateRevoked:
-                return .certificateRevoked(reason: .unspecified)
-            case .invalidCertificate:
-                return .invalidCertificateFormat
-            case .signingFailed(let reason):
-                return .signingFailed(reason: reason)
+            case .invalidArgument(let reason):
+                return .invalidArgument(reason)
+            case .invalidCertificate(let reason):
+                return .invalidCertificate(reason)
+            case .certificateExpired(let message, let notBefore, let notAfter):
+                return .certificateExpired(
+                    message: message,
+                    notBefore: notBefore,
+                    notAfter: notAfter
+                )
+            case .certificateRevoked(let reason):
+                return .certificateRevoked(reason)
+            case .pinCodeMismatch(let message, let triesCount):
+                return .pinCodeMismatch(message: message, triesCount: triesCount)
+            case .innOrPinflMismatch(let reason):
+                return .innOrPinflMismatch(reason)
             case .alreadyExistSigner(let reason):
-                return .signingFailed(
-                    reason: "Bu sertifikat allaqachon imzo qo'ygan: \(reason)"
-                )
-            case .invalidCms:
-                return .invalidSignatureFormat
-            case .innOrPinflMismatch(let reason):
-                return .providerConfigurationError(
-                    reason: "INN/PINFL mos kelmadi: \(reason)"
-                )
-            }
-        }
-    }
-
-    extension MetinCmsVerifyError {
-        fileprivate func toMuhrError() -> MuhrError {
-            switch self {
-            case .serverResponse:
-                return .invalidServerResponse
-            case .httpError(let reason):
-                return .networkError(reason: "HTTP xato: \(reason)")
-            case .networkError(let reason):
-                return .networkError(reason: reason)
-            }
-        }
-    }
-
-    extension MetinAddCertificateError {
-        fileprivate func toMuhrError() -> MuhrError {
-            switch self {
-            case .invalidArgument(let reason):
-                return .providerConfigurationError(reason: reason)
-            case .serverResponse(_):
-                return .invalidServerResponse
-            case .httpError(let reason):
-                return .networkError(reason: "HTTP xato: \(reason)")
-            case .userNotValidate(let reason):
-                return .providerConfigurationError(
-                    reason: "Foydalanuvchi tasdiqlanmagan: \(reason)"
-                )
-            case .networkError(let reason):
-                return .networkError(reason: reason)
-            case .csrError(_):
-                return .invalidCertificateFormat
+                return .alreadyExistSigner(reason)
+            case .cmsValidation(let reason):
+                return .cmsValidation(reason)
             case .deviceLimit(let reason):
-                return .providerConfigurationError(
-                    reason: "Qurilma limiti: \(reason)"
-                )
-            }
-        }
-    }
-
-    extension MetinGetCertificateError {
-        fileprivate func toMuhrError() -> MuhrError {
-            switch self {
-            case .certificateExpired(_, _, let notAfter):
-                let expiry =
-                    ISO8601DateFormatter().date(from: notAfter) ?? Date()
-                return .certificateExpired(expiryDate: expiry)
-            case .certificateNotFound(_):
-                return .certificateNotFound
-            case .certificateRevoked(_):
-                return .certificateRevoked(reason: .unspecified)
-            case .httpError(let reason):
-                return .networkError(reason: "HTTP xato: \(reason)")
-            case .networkError(let reason):
-                return .networkError(reason: reason)
-            }
-        }
-    }
-
-    extension MetinChangePinError {
-        fileprivate func toMuhrError() -> MuhrError {
-            switch self {
-            case .invalidArgument(let reason):
-                return .providerConfigurationError(reason: reason)
-            case .pinCodeMismatch:
-                return .invalidPin
-            case .certificateRevoked:
-                return .certificateRevoked(reason: .unspecified)
+                return .deviceLimit(reason)
+            case .invalidToken(let reason):
+                return .invalidToken(reason)
+            case .metinHttp(let reason):
+                return .metinHttp(reason)
+            case .metinTimeout(let reason):
+                return .metinTimeout(reason)
+            case .metinServer(let reason):
+                return .metinServer(reason)
+            case .metinUserNotFound(let reason):
+                return .metinUserNotFound(reason)
+            case .metinUserExist(let reason):
+                return .metinUserExist(reason)
+            case .metinUserValidate(let reason):
+                return .metinUserValidate(reason)
+            case .wrongPhoneNumber(let reason):
+                return .wrongPhoneNumber(reason)
+            case .metinSqlite(let reason):
+                return .metinSqlite(reason)
+            case .notInitialized(let reason):
+                return .notInitialized(reason)
+            @unknown default:
+                return .unknown(self.message)
             }
         }
     }

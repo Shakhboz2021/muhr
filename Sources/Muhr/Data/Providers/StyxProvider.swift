@@ -273,7 +273,9 @@ public final class StyxProvider: ProviderProtocol, @unchecked Sendable {
             return VerificationResult.failure(errors: [.certificateNotFound])
         }
 
-        let secCert = cert.secCertificate
+        guard let secCert = cert.secCertificate else {
+            return VerificationResult.failure(errors: [.invalidSignature])
+        }
 
         // Public key olish (password kerak emas)
         guard let publicKey = SecCertificateCopyKey(secCert) else {
@@ -436,14 +438,14 @@ public final class StyxProvider: ProviderProtocol, @unchecked Sendable {
         }
 
         guard status == errSecSuccess, items != nil else {
-            throw MuhrError.invalidCertificateFormat
+            throw MuhrError.invalidCertificateFormat(reason: "PKCS12 import muvaffaqiyatsiz (status: \(status))")
         }
 
         guard let itemsArray = items as? [[String: Any]],
             let firstItem = itemsArray.first,
             firstItem[kSecImportItemIdentity as String] != nil
         else {
-            throw MuhrError.invalidCertificateFormat
+            throw MuhrError.invalidCertificateFormat(reason: "PKCS12 ichida identity topilmadi")
         }
 
         let identity =
@@ -459,9 +461,9 @@ public final class StyxProvider: ProviderProtocol, @unchecked Sendable {
         algorithm: SignatureAlgorithm
     ) throws -> Data {
 
-        let secAlgorithm = algorithm.secKeyAlgorithm
-
-        guard SecKeyIsAlgorithmSupported(privateKey, .sign, secAlgorithm) else {
+        guard let secAlgorithm = algorithm.secKeyAlgorithm,
+            SecKeyIsAlgorithmSupported(privateKey, .sign, secAlgorithm)
+        else {
             throw MuhrError.unsupportedAlgorithm(algorithm: algorithm.rawValue)
         }
 
@@ -489,9 +491,8 @@ public final class StyxProvider: ProviderProtocol, @unchecked Sendable {
         algorithm: SignatureAlgorithm
     ) -> Bool {
 
-        let secAlgorithm = algorithm.secKeyAlgorithm
-
-        guard SecKeyIsAlgorithmSupported(publicKey, .verify, secAlgorithm)
+        guard let secAlgorithm = algorithm.secKeyAlgorithm,
+            SecKeyIsAlgorithmSupported(publicKey, .verify, secAlgorithm)
         else {
             return false
         }
@@ -516,7 +517,7 @@ public final class StyxProvider: ProviderProtocol, @unchecked Sendable {
         let status = SecIdentityCopyCertificate(identity, &certificate)
 
         guard status == errSecSuccess, let cert = certificate else {
-            throw MuhrError.invalidCertificateFormat
+            throw MuhrError.invalidCertificateFormat(reason: "Identity'dan sertifikat olib bo'lmadi")
         }
 
         let certDER = SecCertificateCopyData(cert) as Data
@@ -664,7 +665,7 @@ public final class StyxProvider: ProviderProtocol, @unchecked Sendable {
         var certificate: SecCertificate?
         let certStatus = SecIdentityCopyCertificate(identity, &certificate)
         guard certStatus == errSecSuccess, let cert = certificate else {
-            throw MuhrError.invalidCertificateFormat
+            throw MuhrError.invalidCertificateFormat(reason: "Identity'dan sertifikat olib bo'lmadi")
         }
 
         // 5. Certificate DER data olish

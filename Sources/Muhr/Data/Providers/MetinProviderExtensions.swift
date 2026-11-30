@@ -39,14 +39,33 @@ extension MetinProvider {
     ///
     /// - Parameters:
     ///   - baseUrl: MetinSDK server manzili (masalan: "https://api.metin.uz")
+    ///   - maxTryLimitPin: PIN kod uchun ruxsat etilgan urinishlar soni (ixtiyoriy).
+    ///     `nil` bo'lsa MetinSDK standart qiymatidan foydalanadi.
+    ///   - bearerToken: `mobile_log` so'rovlari uchun Bearer token (ixtiyoriy)
+    ///   - pinLength: Talab qilinadigan PIN uzunligi (ixtiyoriy)
+    ///   - pinComplexity: PIN murakkabligi tekshiruvi (takroriy / ketma-ket belgilar)
     ///   - delegate: Hodisalarni kuzatish uchun delegate (ixtiyoriy)
     public func initialize(
         baseUrl: String,
+        maxTryLimitPin: Int? = nil,
+        bearerToken: String? = nil,
+        pinLength: Int? = nil,
+        pinComplexity: Bool = false,
         delegate: ProviderDelegate? = nil
     ) async throws {
         setDelegate(delegate)
         var config = configuration
         config.additionalParameters["base_url"] = baseUrl
+        if let maxTryLimitPin {
+            config.additionalParameters["max_try_limit_pin"] = String(maxTryLimitPin)
+        }
+        if let bearerToken {
+            config.additionalParameters["bearer_token"] = bearerToken
+        }
+        if let pinLength {
+            config.additionalParameters["pin_length"] = String(pinLength)
+        }
+        config.additionalParameters["pin_complexity"] = String(pinComplexity)
         try await updateConfiguration(config)
         try await initialize()
     }
@@ -147,6 +166,7 @@ extension MetinProvider {
 
 extension CertificateInfo {
     /// Metin provider uchun minimal CertificateInfo (faqat serialNumber kerak)
+    /// secCertificate ishlatilmaydi — nil beriladi
     static func metin(serialNumber: String) -> CertificateInfo {
         CertificateInfo(
             id: serialNumber,
@@ -160,17 +180,11 @@ extension CertificateInfo {
             issuerName: "Metin",
             validFrom: Date(),
             validTo: Date.distantFuture,
-            algorithm: .rsaSHA256,
-            keySize: 2048,
-            secCertificate: placeholderSecCertificate(),
+            algorithm: .ozMSt286,
+            keySize: 0,
+            secCertificate: nil,
             privateKeyRef: nil
         )
-    }
-
-    /// Metin'da SecCertificate ishlatilmaydi — placeholder
-    private static func placeholderSecCertificate() -> SecCertificate {
-        let der = Data([0x30, 0x03, 0x02, 0x01, 0x00])
-        return SecCertificateCreateWithData(nil, der as CFData)!
     }
 }
 

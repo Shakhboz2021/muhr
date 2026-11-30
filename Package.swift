@@ -4,16 +4,15 @@ import PackageDescription
 
 // MARK: - MetinSDK dependency
 //
-// Remote: https://github.com/AzizParpiyev/MetinSDK (branch: mkbank, MetinSDK-iOS/)
-// Version: v1.1.7
+// Remote: https://github.com/AzizParpiyev/MetinSDK (branch: mkbank)
+// Version: v3.6.5
 //
 
 let package = Package(
     name: "Muhr",
     defaultLocalization: "uz",
     platforms: [
-        .iOS(.v14),
-        .macOS(.v12),
+        .iOS(.v16),
     ],
 
     products: [
@@ -23,12 +22,17 @@ let package = Package(
         ),
     ],
 
+    dependencies: [
+        .package(url: "https://github.com/peachdev-uz/eimzo-ios-sdk", .upToNextMajor(from: "2.6.1")),
+    ],
+
     targets: [
         // MARK: - MetinSDK (remote binary, iOS only)
         .binaryTarget(
             name: "MetinSDK",
-            url: "https://github.com/AzizParpiyev/MetinSDK/raw/mkbank/MetinSDK-iOS/MetinSDK.xcframework_v1.1.7.zip",
-            checksum: "04d2e74f5b98a282ad4ea2a442edbf9d6e4e28f3dc431f5880b6050d03594ea6"
+            url:
+                "https://github.com/AzizParpiyev/MetinSDK/raw/mkbank/MetinSDK-iOS/MetinSDK.xcframework_v3.6.5.zip",
+            checksum: "225dca52368c709ad4c711b08afcbd54933afc3b3f212668b14c3b97cc0d642f"
         ),
 
         // MARK: - Muhr (iOS + macOS)
@@ -39,6 +43,11 @@ let package = Package(
             dependencies: [
                 .target(
                     name: "MetinSDK",
+                    condition: .when(platforms: [.iOS])
+                ),
+                .product(
+                    name: "EimzoSDK",
+                    package: "eimzo-ios-sdk",
                     condition: .when(platforms: [.iOS])
                 ),
             ],
